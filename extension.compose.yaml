@@ -3,13 +3,13 @@ x-servera:
   extension:
     contract: 1
     level: 1
-    version: 0.1.0
+    version: 0.1.1
     about: Finds the errors in your logs that are new since the last deploy.
     permissions: [services, logs, needs]
 
 services:
   app:
-    image: ghcr.io/servera-build/extension-errors:0.1.0
+    image: ghcr.io/servera-build/extension-errors:0.1.1
     volumes:
       - data:/data
 
