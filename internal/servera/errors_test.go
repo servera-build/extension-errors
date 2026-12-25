@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/servera-build/extension-errors/internal/app"
+	"github.com/servera-build/extension-errors/internal/extui"
 )
 
 const trace = "TypeError: Cannot read properties of undefined (reading 'total')\n    at priceOf (/app/src/checkout.ts:48:21)\n    at POST /checkout (/app/src/routes.ts:112:9)"
@@ -98,6 +99,22 @@ func TestNewSinceTheDeploy(t *testing.T) {
 	})
 	f.Skip(61 * time.Minute)
 	f.Until("an hour of quiet takes the line away", func() bool { return len(f.Needs) == 0 })
+}
+
+// Servera is put back from a backup of before.
+func TestServeraBeginsAnew(t *testing.T) {
+	f, _, _ := learned(t)
+	f.Deploy(1, 102, "Add gift cards to checkout", "Ada")
+	f.Log(1, 102, "error", trace)
+	page := f.errorPage(title)
+	f.Until("a line in What Needs You", func() bool { return len(f.Needs) == 1 })
+	f.mu.Lock()
+	f.Pages, f.Needs = map[string]*extui.Page{}, map[string]map[string]any{"3": {"title": "Of long ago"}}
+	f.mu.Unlock()
+	f.Tell("services", func() { f.topics["variables"], f.topics["settings"] = true, true })
+	f.Shows("home", title)
+	f.Shows(page, "[[Resolve]]")
+	f.Until("the line is there again, and the old one is not", func() bool { return len(f.Needs) == 1 && f.Needs["3"] == nil })
 }
 
 func TestTheFirstHourAndWhatWasThere(t *testing.T) {

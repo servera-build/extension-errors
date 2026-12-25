@@ -192,6 +192,8 @@ type Result struct {
 	Errors map[string]string     `json:"errors,omitempty"` // by field of its dialog
 	Pages  map[string]*page.Page `json:"pages,omitempty"`
 	Open   string                `json:"open,omitempty"`
+	// Ended is called when Servera has it, or could not be told.
+	Ended func(error) `json:"-"`
 }
 
 func Failed(say string) Result { return Result{Result: "failed", Say: say} }
@@ -211,8 +213,13 @@ func (c *Client) Run(ctx context.Context, e Extension) error {
 			err = e.Changed(ctx, next.Changed)
 		}
 		for _, p := range next.Presses {
-			if err := c.Call(ctx, "POST", "/presses/"+p.ID, e.Press(ctx, p), nil); err != nil {
+			r := e.Press(ctx, p)
+			err := c.Call(ctx, "POST", "/presses/"+p.ID, r, nil)
+			if err != nil {
 				slog.Error("a press was not answered", "action", p.Action, "error", err)
+			}
+			if r.Ended != nil {
+				r.Ended(err)
 			}
 		}
 		if err == nil && next.Leaving {

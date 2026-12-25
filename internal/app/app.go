@@ -31,6 +31,7 @@ type App struct {
 	sending sync.Mutex // one page at a time, so that an old one never replaces a newer one
 	sent    map[string]sent
 	writes  []time.Time
+	anew    bool // Servera may have none of the pages and lines
 	swept   bool // what an earlier run left in What Needs You is gone
 
 	mu       sync.Mutex
@@ -90,6 +91,12 @@ func (a *App) Run(ctx context.Context) error {
 		Changed: func(ctx context.Context, topics []string) error {
 			err := a.look(ctx)
 			if err == nil {
+				if len(topics) > 1 { // every topic: a Servera that began anew, maybe from a backup
+					a.sending.Lock()
+					clear(a.sent)
+					a.anew = true
+					a.sending.Unlock()
+				}
 				once.Do(func() { close(ready) })
 			}
 			return err
@@ -368,6 +375,18 @@ func (a *App) write(ctx context.Context, method string, d draft) bool {
 // putNeeds brings the three lines in line with what is wanted. They have fixed names, so that one can
 // never be left behind: at the start those that are not known are taken back.
 func (a *App) putNeeds(ctx context.Context) {
+	a.sending.Lock()
+	anew := a.anew
+	a.anew = false
+	a.sending.Unlock()
+	done := false
+	defer func() {
+		if anew && !done {
+			a.sending.Lock()
+			a.anew = true
+			a.sending.Unlock()
+		}
+	}()
 	a.mu.Lock()
 	want := a.state.needs(a.now())
 	had := maps.Clone(a.state.Needs)
@@ -378,13 +397,13 @@ func (a *App) putNeeds(ctx context.Context) {
 	for _, key := range needKeys {
 		told, there := had[key]
 		if n, ok := want[told.About]; there && ok {
-			if n != told.Need && a.tell(ctx, key, told.About, n) != nil {
+			if (anew || n != told.Need) && a.tell(ctx, key, told.About, n) != nil {
 				return
 			}
 			delete(want, told.About)
 			continue
 		}
-		if there || !a.swept {
+		if there || anew || !a.swept {
 			if a.api.Call(ctx, "DELETE", "/needs/"+key, nil, nil) != nil {
 				return
 			}
@@ -402,6 +421,7 @@ func (a *App) putNeeds(ctx context.Context) {
 		}
 		free = free[1:]
 	}
+	done = true
 }
 
 var needKeys = []string{"1", "2", "3"}
@@ -420,9 +440,22 @@ func (a *App) tell(ctx context.Context, key, about string, n Need) error {
 }
 
 // press does what somebody pressed on the page of an error.
-func (a *App) press(ctx context.Context, p servera.Press) servera.Result {
-	a.sending.Lock()
-	defer a.sending.Unlock()
+func (a *App) press(_ context.Context, p servera.Press) servera.Result {
+	a.sending.Lock() // until Servera has the pages that go with the answer
+	r := a.pressed(p)
+	r.Ended = a.ended
+	return r
+}
+
+func (a *App) ended(err error) {
+	if err != nil {
+		clear(a.sent)
+	}
+	a.sending.Unlock()
+}
+
+// pressed is called with sending held.
+func (a *App) pressed(p servera.Press) servera.Result {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
