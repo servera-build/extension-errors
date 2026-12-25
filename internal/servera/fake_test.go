@@ -46,8 +46,11 @@ type Fake struct {
 	Deploys   []obj // newest first
 	Lines     []obj
 	asked     int // the place in Lines from which it last asked
+	Elsewhere int // how many of the next answers of the logs found only lines of other projects
+	open      int // calls that are not answered yet
 	PublicURL string
-	Trouble   int // how many of the next calls fail with 502
+	Trouble   int           // how many of the next calls fail with 502
+	Patience  time.Duration // of Until: 10 s, but a real program takes its time
 }
 
 type obj = map[string]any
@@ -93,10 +96,13 @@ func (f *Fake) Tell(topic string, change func()) {
 	f.changed.Broadcast()
 }
 
-// AddService puts a service into the project, in production.
-func (f *Fake) AddService(n int, name string) {
+// AddService puts a service into the first project, in production.
+func (f *Fake) AddService(n int, name string) { f.AddServiceTo(0, n, name) }
+
+// AddServiceTo puts a service into one of the projects, in production.
+func (f *Fake) AddServiceTo(project, n int, name string) {
 	f.Tell("services", func() {
-		f.Services = append(f.Services, obj{"id": id(n), "name": name, "project": f.Projects[0], "kind": "app", "state": "online",
+		f.Services = append(f.Services, obj{"id": id(n), "name": name, "project": f.Projects[project], "kind": "app", "state": "online",
 			"environment": obj{"id": id(800), "name": "production", "production": true}, "addresses": []string{}})
 	})
 }
@@ -166,12 +172,12 @@ func (f *Fake) Until(what string, is func() bool) {
 	f.t.Helper()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for end := time.Now().Add(10 * time.Second); !is(); f.wait() {
+	for end := time.Now().Add(max(f.Patience, 10*time.Second)); !is(); f.wait() {
 		if time.Now().After(end) {
 			for page := range f.Pages {
 				f.t.Log(f.outline(page))
 			}
-			f.t.Fatalf("not within 10 s: %s\nneeds: %v", what, f.Needs)
+			f.t.Fatalf("not in time: %s\nneeds: %v", what, f.Needs)
 		}
 	}
 }
@@ -234,6 +240,10 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "<html>restarting", 502)
 		return
 	}
+	if f.open++; f.open > 10 {
+		f.t.Error("more than 10 calls at a time")
+	}
+	defer func() { f.open-- }()
 	if !f.within(&f.calls, 300) {
 		f.t.Error("more than 300 calls a minute")
 	}
@@ -288,7 +298,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		if n.Page != "" && f.Pages[n.Page] == nil {
 			f.t.Errorf("a line leads to %q, which is not there", n.Page)
 		}
-		f.Needs[need] = obj{"rank": n.Rank, "title": n.Title, "detail": n.Detail, "page": n.Page}
+		f.Needs[need] = obj{"rank": n.Rank, "title": n.Title, "detail": n.Detail, "page": n.Page, "project": n.Project}
 		w.WriteHeader(204)
 	case isNeed && r.Method == "DELETE":
 		delete(f.Needs, need)
@@ -346,10 +356,15 @@ func (f *Fake) logs(w http.ResponseWriter, r *http.Request) {
 	}
 	f.asked = from
 	wait, _ := strconv.Atoi(q.Get("wait"))
-	f.hold(r.Context(), wait, func() bool { return len(f.Lines) > from })
+	f.hold(r.Context(), wait, func() bool { return len(f.Lines) > from || f.Elsewhere > 0 })
+	if f.Elsewhere > 0 {
+		f.Elsewhere--
+		yes(w, obj{"cursor": strconv.Itoa(from), "lines": []obj{}, "more": true})
+		return
+	}
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	to := min(len(f.Lines), from+limit)
-	yes(w, obj{"cursor": strconv.Itoa(to), "lines": f.Lines[from:to]})
+	yes(w, obj{"cursor": strconv.Itoa(to), "lines": f.Lines[from:to], "more": to < len(f.Lines)})
 }
 
 // hold waits as Servera does, in the time of the test.

@@ -232,9 +232,7 @@ func (s *State) page(g *Group, now time.Time) *page.Page {
 	}
 	sv := s.Services[g.Service]
 	facts := []page.Row{{ID: "service", Title: "Service", Value: page.Service(sv.ID), Opens: page.Opens("service", sv.ID)}}
-	if sv.In != "" {
-		facts[0].Note = "in " + page.Plain(sv.In, 80)
-	}
+	facts[0].Note = s.place(sv)
 	if b := g.Began; !b.At.IsZero() && !g.Learned {
 		label := "Began With"
 		if g.Back {
@@ -313,12 +311,13 @@ func (s *State) needs(now time.Time) map[string]Need {
 		}
 		what := plural(len(groups), "new error", "new errors")
 		if backs == len(groups) {
-			what = plural(backs, "error that came back", "errors that came back")
+			what = plural(backs, "error came back", "errors came back")
 		}
 		if !s.fresh(g) { // deployed since, and it went on
 			what = strings.Replace(what, "new ", "", 1)
 		}
-		n := Need{Rank: "waiting", Title: page.Plain(s.name(g), 50) + " has " + what, Detail: title(g, 160), Page: "home", Project: s.Services[k.service].Project}
+		// The count first: what does not fit is cut at the end.
+		n := Need{Rank: "waiting", Title: page.Plain(what+" in "+s.name(g), 80), Detail: title(g, 160), Page: "home", Project: s.Services[k.service].Project}
 		if len(groups) == 1 && g.Paged {
 			n.Page = pageOf(g)
 		}
@@ -337,13 +336,36 @@ func (s *State) needs(now time.Time) map[string]Need {
 // name is a service as people tell it from others: "api", "api in staging".
 func (s *State) name(g *Group) string {
 	sv := s.Services[g.Service]
-	if sv.In == "" {
-		return page.Plain(sv.Name, 80)
+	if place := s.place(sv); place != "" {
+		return page.Plain(sv.Name, 40) + " " + place
 	}
-	return page.Plain(sv.Name, 40) + " in " + page.Plain(sv.In, 30)
+	return page.Plain(sv.Name, 80)
 }
 
+// place says where a service is, as far as its name does not: "in staging", and with its project where
+// another one has a service of that name too, "in Shop" or "in staging of Shop".
+func (s *State) place(sv *Service) string {
+	project := ""
+	for _, x := range s.Services {
+		if !x.Gone && x.Project != sv.Project && strings.EqualFold(x.Name, sv.Name) {
+			project = page.Plain(sv.ProjectName, 30)
+		}
+	}
+	in := page.Plain(sv.In, 30)
+	switch {
+	case in != "" && project != "":
+		return "in " + in + " of " + project
+	case in+project != "":
+		return "in " + in + project
+	}
+	return ""
+}
+
+// title is an error as programs write it: "KeyError: 'total'".
 func title(g *Group, n int) string {
+	if g.Kind != "" && g.Message != "" {
+		return page.Plain(g.Kind+": "+g.Message, n)
+	}
 	return cmp.Or(page.Plain(g.Message, n), page.Plain(g.Kind, n), "An error without words")
 }
 

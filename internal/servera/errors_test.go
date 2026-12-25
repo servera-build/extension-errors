@@ -60,7 +60,7 @@ func (f *Fake) errorPage(title string) (page string) {
 	return page
 }
 
-const title = "Cannot read properties of undefined (reading 'total')"
+const title = "TypeError: Cannot read properties of undefined (reading 'total')"
 
 func TestNewSinceTheDeploy(t *testing.T) {
 	f, _, _ := learned(t)
@@ -75,13 +75,13 @@ func TestNewSinceTheDeploy(t *testing.T) {
 	f.Shows("home", "-> page "+page)
 	said := f.Shows(page, "[[Resolve]] | [Ignore]", "Service | = api | -> service", "Began With | = Add gift cards to checkout, by Ada | -> deployment",
 		"> TypeError: ", ">     at priceOf (/app/src/checkout.ts:48:21)", "Just Before", "> 0 s  cart 8813 not found")
-	if strings.Count(said, "TypeError") != 1 {
+	if strings.Count(said, "TypeError") != 2 { // in the title and in the trace
 		t.Errorf("the error stands before itself:\n%s", said)
 	}
 	t.Logf("\n%s\n%s", home, said)
 	f.Until("a line in What Needs You", func() bool {
 		for _, n := range f.Needs {
-			return n["title"] == "api has 1 new error" && n["detail"] == title && n["page"] == page && n["rank"] == "waiting"
+			return n["title"] == "1 new error in api" && n["detail"] == title && n["page"] == page && n["rank"] == "waiting"
 		}
 		return false
 	})
@@ -92,7 +92,7 @@ func TestNewSinceTheDeploy(t *testing.T) {
 	f.Shows("home", "No new errors", title+" | ~ api, 2 times in 24 hours")
 	f.Until("the line says it goes on", func() bool {
 		for _, n := range f.Needs {
-			return n["title"] == "api has 1 error"
+			return n["title"] == "1 error in api"
 		}
 		return false
 	})
@@ -170,7 +170,7 @@ func TestResolveAndComeBack(t *testing.T) {
 	f.Shows(page, "came back", "Came Back With | = Fix it, by Ada")
 	f.Until("a line again", func() bool {
 		for _, n := range f.Needs {
-			return n["title"] == "api has 1 error that came back"
+			return n["title"] == "1 error came back in api"
 		}
 		return false
 	})
@@ -250,5 +250,61 @@ func TestJSONLines(t *testing.T) {
 	// Servera gives no fields where a secret could be put together from them.
 	line(`{"level":50,"msg":"charge failed","err":{"message":"${STRIPE_KEY} is wrong"}}`, nil)
 	f.Shows("home", "no total", "charge failed: ${STRIPE_KEY} is wrong", "2 new errors")
-	f.Shows(f.errorPage("no total"), ">     at priceOf (/app/a.ts:4:2)")
+	f.Shows(f.errorPage("TypeError: no total"), ">     at priceOf (/app/a.ts:4:2)")
+}
+
+// Two projects with a service of the same name: each is said with its project, and no other service is.
+func TestTheSameNameInTwoProjects(t *testing.T) {
+	f, _, _ := learned(t)
+	f.Tell("settings", func() { f.Projects = append(f.Projects, obj{"id": id(901), "name": "Blog"}) })
+	f.AddService(3, "web")
+	f.Deploy(3, 301, "First", "Ada")
+	f.Log(3, 301, "error", "KeyError: 'shipping_address_2'")
+	f.Shows("home", "KeyError: 'shipping_address_2' | ~ web, once")
+	f.AddServiceTo(1, 4, "web")
+	f.Deploy(4, 401, "First", "Ada")
+	f.Log(4, 401, "error", "ValueError: no title")
+	f.Shows("home", "KeyError: 'shipping_address_2' | ~ web in Shop, once", "ValueError: no title | ~ web in Blog, once",
+		"redis:6379 | ~ worker, ", "web in Shop | 288 values", "web in Blog | 288 values")
+	f.Shows(f.errorPage("ValueError: no title"), "Service | ~ in Blog | = web")
+	f.Until("a line for each", func() bool {
+		said := map[any]any{}
+		for _, n := range f.Needs {
+			said[n["title"]] = n["detail"]
+		}
+		return said["1 new error in web in Shop"] == "KeyError: 'shipping_address_2'" && said["1 new error in web in Blog"] == "ValueError: no title"
+	})
+	// Alone again, it needs no project.
+	f.Tell("services", func() { f.Services = f.Services[:3] })
+	f.Shows("home", "KeyError: 'shipping_address_2' | ~ web, once")
+}
+
+// However long a name is, how many errors there are stands before it and is not cut.
+func TestALongName(t *testing.T) {
+	f, _, _ := learned(t)
+	f.Tell("services", func() { f.Services[0]["name"] = strings.Repeat("checkout-and-", 7) + "billing" })
+	f.Deploy(1, 102, "Next", "Ada")
+	f.Log(1, 102, "error", "Error: boom", "error", "Error: bang")
+	f.Until("the count and the word", func() bool {
+		for _, n := range f.Needs {
+			return strings.HasPrefix(n["title"].(string), "2 new errors in checkout-and-checkout-and-")
+		}
+		return false
+	})
+}
+
+// What was logged before is read to its end before anything is called new, also where Servera finds only
+// lines of other projects for a while.
+func TestItReadsOnWhileThereIsMore(t *testing.T) {
+	f := newFake(t)
+	f.AddService(1, "api")
+	f.Deploy(1, 101, "First", "Grace")
+	f.Log(1, 101, "error", trace)
+	f.Elsewhere = 200
+	run(t, f, filepath.Join(t.TempDir(), "errors.json"))
+	f.Shows("home", "Learning your errors")
+	f.Skip(61 * time.Minute)
+	f.Shows("home", "soon it can tell which are new")
+	f.Until("it has read the lines", func() bool { return f.asked > 0 })
+	f.Shows("home", "No new errors", title)
 }

@@ -65,13 +65,13 @@ func (a *App) follow(ctx context.Context) {
 		}
 		wait := 50
 		if !a.state.CaughtUp { // only this loop changes it
-			wait = 0 // an answer at once that has no lines is then the end
+			wait = 0 // to hear at once that there is no more
 		}
 		var got struct {
 			Cursor string
 			Lines  []Line
+			More   bool
 		}
-		asked := time.Now()
 		err := a.api.Call(ctx, "GET", fmt.Sprintf("/logs?after=%s&limit=%d&wait=%d", url.QueryEscape(after), batch, wait), nil, &got)
 		if err != nil {
 			if ctx.Err() == nil {
@@ -85,16 +85,13 @@ func (a *App) follow(ctx context.Context) {
 		if a.state.Cursor != got.Cursor {
 			a.state.Cursor, a.dirty = got.Cursor, true
 		}
-		// Servera looks for two seconds at most: an empty answer after that long only means that it goes on.
-		if n := len(got.Lines); n == 0 && time.Since(asked) < 1500*time.Millisecond || n > 0 && a.now().Sub(got.Lines[n-1].At) < time.Minute {
-			a.state.CaughtUp = true
-		}
+		a.state.CaughtUp = a.state.CaughtUp || !got.More
 		a.mu.Unlock()
 		// Where much is written, each call brings more: a few calls a second would use up the limit.
-		if len(got.Lines) < batch {
-			servera.Sleep(ctx, 4*a.pace)
-		} else {
+		if got.More {
 			servera.Sleep(ctx, a.pace)
+		} else {
+			servera.Sleep(ctx, 4*a.pace)
 		}
 	}
 }

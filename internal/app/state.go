@@ -49,6 +49,7 @@ type Told struct {
 // Service is a service in one environment.
 type Service struct {
 	ID, Environment, Project string
+	ProjectName              string
 	Name, In                 string // In is the environment where it is not production
 	Latest                   string // its newest deployment and how that is: another one means looking again
 	LearnUntil               time.Time

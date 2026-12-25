@@ -109,10 +109,11 @@ func (a *App) save() {
 	if !a.dirty {
 		return
 	}
-	if err := a.state.Save(a.file); err != nil {
+	err := a.state.Save(a.file)
+	if err != nil {
 		slog.Error("cannot keep what was read", "error", err)
 	}
-	a.dirty = false
+	a.dirty = err != nil // tried again in a minute
 }
 
 // look reads which projects and services there are.
@@ -123,7 +124,7 @@ func (a *App) look(ctx context.Context) error {
 	}
 	var list []struct {
 		ID, Name    string
-		Project     struct{ ID string }
+		Project     struct{ ID, Name string }
 		Environment struct {
 			ID, Name   string
 			Production bool
@@ -147,7 +148,7 @@ func (a *App) look(ctx context.Context) error {
 			a.state.Services[key] = sv
 			added = append(added, key)
 		}
-		sv.Name, sv.Project, sv.In = s.Name, s.Project.ID, ""
+		sv.Name, sv.Project, sv.ProjectName, sv.In = s.Name, s.Project.ID, s.Project.Name, ""
 		if !s.Environment.Production {
 			sv.In = s.Environment.Name
 		}
