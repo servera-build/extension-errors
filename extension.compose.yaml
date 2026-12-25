@@ -1,0 +1,17 @@
+x-servera:
+  name: Errors
+  extension:
+    contract: 1
+    level: 1
+    version: 0.1.0
+    about: Shows which errors are new since your deploy.
+    permissions: [services, logs, needs]
+
+services:
+  app:
+    image: ghcr.io/servera-build/extension-errors:0.1.0
+    volumes:
+      - data:/data
+
+volumes:
+  data: {}
