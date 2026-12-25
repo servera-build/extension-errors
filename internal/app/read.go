@@ -177,13 +177,17 @@ func (r *replica) wrote(at time.Time, text string) {
 // before are the lines before an error, each with how long before: a page does not know the time zone of
 // who reads it.
 func (r *replica) before(at time.Time) []string {
-	out := make([]string, 0, len(r.last))
-	for _, w := range r.last {
-		ago := "0"
+	ago, wide := make([]string, len(r.last)), 0
+	for i, w := range r.last {
+		ago[i] = "0"
 		if d := at.Sub(w.at); d >= 100*time.Millisecond {
-			ago = fmt.Sprintf("-%.1f", d.Seconds())
+			ago[i] = fmt.Sprintf("-%.1f", d.Seconds())
 		}
-		out = append(out, fmt.Sprintf("%6s s  %s", ago, w.text))
+		wide = max(wide, len(ago[i]))
+	}
+	out := make([]string, len(r.last))
+	for i, w := range r.last {
+		out[i] = fmt.Sprintf("%*s s  %s", wide, ago[i], w.text)
 	}
 	return out
 }

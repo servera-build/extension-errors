@@ -1,7 +1,7 @@
 # Errors
 
-An extension for [Servera](https://github.com/servera-build/servera) that shows which errors are **new since your
-deploy**. It reads the logs your services write already: there is nothing to add to them.
+An extension for [Servera](https://github.com/servera-build/servera) that finds the errors in your logs that are
+**new since the last deploy**. It reads the logs your services write already: there is nothing to add to them.
 
 It finds error lines and the stack traces of JavaScript, Python, Go, PHP, Java, Kotlin, Ruby and .NET, and counts
 the same error as one, however often it happens. For each it keeps the first trace, what was logged just before, and

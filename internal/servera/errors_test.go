@@ -38,8 +38,10 @@ func learned(t *testing.T) (*Fake, string, func()) {
 	f.Log(2, 201, "error", "connect ECONNREFUSED redis:6379")
 	file := filepath.Join(t.TempDir(), "errors.json")
 	stop := run(t, f, file)
-	f.Shows("home", "(warning, busy) | Learning", "connect ECONNREFUSED redis:6379")
-	f.Skip(61 * time.Minute)
+	f.Shows("home", "(warning, busy) | Learning your errors | in an hour it can tell which are new", "## rows | So Far", "connect ECONNREFUSED redis:6379")
+	f.Skip(41 * time.Minute)
+	f.Shows("home", "in 20 minutes it can tell which are new")
+	f.Skip(20 * time.Minute)
 	f.Shows("home", "(success) | No new errors | since the last deploy")
 	return f, file, stop
 }
@@ -65,14 +67,14 @@ func TestNewSinceTheDeploy(t *testing.T) {
 	f.Deploy(1, 102, "Add gift cards to checkout\n\nAnd more", "Ada")
 	f.Log(1, 102, "info", "POST /checkout user signed in, 2 items", "info", "cart 8813 not found", "error", trace)
 	f.Log(2, 201, "error", "connect ECONNREFUSED redis:6379")
-	home := f.Shows("home", "(danger) | 1 new error | since the last deploy", title+" | ~ api, once", "## chart | Errors", "api | 288 values", "worker, 2 times in 24 hr")
+	home := f.Shows("home", "(danger) | 1 new error | since the last deploy", title+" | ~ api, once", "## chart | Last 24 Hours", "api | 288 values", "worker, 2 times in 24 hours")
 	if strings.Index(home, title) > strings.Index(home, "Seen Before") {
 		t.Errorf("it is not under New:\n%s", home)
 	}
 	page := f.errorPage(title)
 	f.Shows("home", "-> page "+page)
 	said := f.Shows(page, "[[Resolve]] | [Ignore]", "Service | = api | -> service", "Began With | = Add gift cards to checkout, by Ada | -> deployment",
-		"> TypeError: ", ">     at priceOf (/app/src/checkout.ts:48:21)", "Just Before", "cart 8813 not found")
+		"> TypeError: ", ">     at priceOf (/app/src/checkout.ts:48:21)", "Just Before", "> 0 s  cart 8813 not found")
 	if strings.Count(said, "TypeError") != 1 {
 		t.Errorf("the error stands before itself:\n%s", said)
 	}
@@ -87,7 +89,7 @@ func TestNewSinceTheDeploy(t *testing.T) {
 	// The next deployment has it too, on another line: that is not a new error.
 	f.Deploy(1, 103, "Blue buttons", "Ada")
 	f.Log(1, 103, "error", strings.Replace(trace, "48:21", "61:3", 1))
-	f.Shows("home", "No new errors", title+" | ~ api, 2 times in 24 hr")
+	f.Shows("home", "No new errors", title+" | ~ api, 2 times in 24 hours")
 	f.Until("the line says it goes on", func() bool {
 		for _, n := range f.Needs {
 			return n["title"] == "api has 1 error"
@@ -107,13 +109,13 @@ func TestTheFirstHourAndWhatWasThere(t *testing.T) {
 	f.Shows("home", "Learning")
 	f.Log(1, 101, "error", trace)
 	page := f.errorPage(title)
-	f.Shows("home", "## rows | Seen Before", title)
+	f.Shows("home", "## rows | So Far", title)
 	f.Shows(page, "First Seen")
 	f.Skip(2 * time.Hour)
 	f.Deploy(1, 102, "Next", "Ada")
 	f.Log(1, 102, "error", trace)
 	f.Shows(page, "2 times")
-	if home := f.Shows("home", "No new errors", "2 times in 24 hr"); strings.Contains(home, "| New") {
+	if home := f.Shows("home", "No new errors", "2 times in 24 hours"); strings.Contains(home, "| New") {
 		t.Errorf("an old error is called new:\n%s", home)
 	}
 	if len(f.Needs) > 0 {

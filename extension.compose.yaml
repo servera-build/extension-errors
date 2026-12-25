@@ -4,7 +4,7 @@ x-servera:
     contract: 1
     level: 1
     version: 0.1.0
-    about: Shows which errors are new since your deploy.
+    about: Finds the errors in your logs that are new since the last deploy.
     permissions: [services, logs, needs]
 
 services:

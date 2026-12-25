@@ -48,11 +48,24 @@ func (s *State) learning(now time.Time) bool {
 	return !s.CaughtUp || now.Sub(s.Installed) < learning
 }
 
+// untilLearned says when that ends, in steps of ten minutes: the page is not sent again for every one.
+func (s *State) untilLearned(now time.Time) string {
+	left := learning - now.Sub(s.Installed)
+	switch tens := int((left + 10*time.Minute - 1) / (10 * time.Minute)); {
+	case left <= 0:
+		return "soon" // it still reads what was logged before
+	case tens >= 6:
+		return "in an hour"
+	default:
+		return fmt.Sprintf("in %d minutes", 10*tens)
+	}
+}
+
 // home is the first page.
 func (s *State) home(now time.Time, projects int) *page.Page {
 	p := &page.Page{Blocks: []page.Block{}}
 	if projects == 0 {
-		p.State = &page.State{Is: "off", Text: "No projects chosen"}
+		p.State = &page.State{Is: "off", Text: "No projects chosen", Note: "choose some in its settings"}
 		return p
 	}
 	var fresh, old, ignored []page.Row
@@ -79,7 +92,7 @@ func (s *State) home(now time.Time, projects int) *page.Page {
 				row.State = "waiting"
 			}
 			if today := sum(since(g.Recent, slotOf(now)-slots+1)); today > 0 {
-				row.Note += ", " + times(today) + " in 24 hr"
+				row.Note += ", " + times(today) + " in 24 hours"
 			} else {
 				row.Note += ", " + times(sum(g.Days)) + " in 30 days"
 			}
@@ -106,7 +119,7 @@ func (s *State) home(now time.Time, projects int) *page.Page {
 		}
 		p.State.Text = strings.Join(said, ", ")
 	case s.learning(now):
-		p.State = &page.State{Is: "working", Text: "Learning", Note: "nothing is called new in the first hour"}
+		p.State = &page.State{Is: "working", Text: "Learning your errors", Note: s.untilLearned(now) + " it can tell which are new"}
 	}
 	if len(fresh) > 0 {
 		p.Blocks = append(p.Blocks, page.Block{ID: "new", Kind: "rows", Title: "New", Rows: fresh})
@@ -114,7 +127,9 @@ func (s *State) home(now time.Time, projects int) *page.Page {
 	if c, ok := s.chart(now); ok {
 		p.Blocks = append(p.Blocks, c)
 	}
-	if len(old) > 0 {
+	if s.learning(now) {
+		p.Blocks = append(p.Blocks, page.Block{ID: "old", Kind: "rows", Title: "So Far", Rows: old, Empty: "No errors"})
+	} else if len(old) > 0 {
 		p.Blocks = append(p.Blocks, page.Block{ID: "old", Kind: "rows", Title: "Seen Before", Rows: old})
 	}
 	if len(ignored) > 0 {
@@ -173,7 +188,7 @@ func (s *State) chart(now time.Time) (page.Block, bool) {
 	list := mapValues(lines)
 	slices.SortFunc(list, func(a, b *line) int { return cmp.Or(cmp.Compare(b.total, a.total), cmp.Compare(a.name, b.name)) })
 	start := time.Unix(from*int64(slot/time.Second), 0).UTC()
-	c := page.Block{ID: "chart", Kind: "chart", Title: "Errors", Unit: "count", From: &start, Step: int(slot / time.Second)}
+	c := page.Block{ID: "chart", Kind: "chart", Title: "Last 24 Hours", Unit: "count", From: &start, Step: int(slot / time.Second)}
 	names := map[string]bool{}
 	for _, l := range list[:min(len(list), 4)] {
 		name := page.Plain(l.name, 40)
