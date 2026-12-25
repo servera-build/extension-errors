@@ -32,19 +32,40 @@ func TestCallTriesAgain(t *testing.T) {
 }
 
 func TestCallWaitsWhenAskedTo(t *testing.T) {
+	for _, status := range []int{429, 503} { // asked too often, and Servera starts anew
+		calls := 0
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls++; calls == 1 {
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(status)
+				return
+			}
+			w.WriteHeader(204)
+		}))
+		c, began := servera.New(s.URL, token), time.Now()
+		c.Pause = time.Millisecond
+		if err := c.Call(t.Context(), "DELETE", "/pages/x", nil, nil); err != nil || time.Since(began) < time.Second || calls != 2 {
+			t.Errorf("%d: %v after %v and %d calls", status, err, time.Since(began), calls)
+		}
+		s.Close()
+	}
+}
+
+// Some limits are for an hour. Whoever called does something else meanwhile, and is told how long.
+func TestCallDoesNotWaitForAnHour(t *testing.T) {
 	calls := 0
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls++; calls == 1 {
-			w.Header().Set("Retry-After", "1")
-			w.WriteHeader(429)
-			return
-		}
-		w.WriteHeader(204)
+		calls++
+		w.Header().Set("Retry-After", "3000")
+		w.WriteHeader(429)
+		_, _ = w.Write([]byte(`{"error":{"code":"limit","message":"At most 20 changes of a variable an hour"}}`))
 	}))
 	defer s.Close()
-	c, began := servera.New(s.URL, token), time.Now()
-	if err := c.Call(t.Context(), "DELETE", "/pages/x", nil, nil); err != nil || time.Since(began) < time.Second || calls != 2 {
-		t.Errorf("%v after %v and %d calls", err, time.Since(began), calls)
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	err := servera.New(s.URL, token).Call(ctx, "PUT", "/variables/a/b/C", nil, nil)
+	if ctx.Err() != nil || servera.Code(err) != "limit" || servera.After(err) != 50*time.Minute || calls != 1 {
+		t.Errorf("%v, again after %v, after %d calls", err, servera.After(err), calls)
 	}
 }
 

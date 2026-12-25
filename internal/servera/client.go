@@ -49,6 +49,8 @@ type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Path    string `json:"path"`
+	// After is how long Servera asks to wait, where it says so.
+	After time.Duration `json:"-"`
 }
 
 func (e *Error) Error() string {
@@ -66,11 +68,23 @@ func Code(err error) string {
 	return ""
 }
 
-const tries = 5
+// After is how long to wait before a call that ended with err is tried again, or 0 when nobody said.
+func After(err error) time.Duration {
+	if e := (*Error)(nil); errors.As(err, &e) {
+		return e.After
+	}
+	return 0
+}
+
+const (
+	tries = 5
+	// patience is the longest that Call waits: most limits are for a minute, a few for an hour.
+	patience = time.Minute
+)
 
 // Call asks Servera for one thing: in goes along as JSON, the answer is read into out; both may be nil.
-// It tries again when Servera is restarting or says that it was asked too often. Every call of the
-// contract may be repeated safely.
+// It tries again when Servera is restarting or says that it was asked too often, unless that would take
+// longer than a minute. Every call of the contract may be repeated safely.
 func (c *Client) Call(ctx context.Context, method, path string, in, out any) error {
 	var body []byte
 	if in != nil {
@@ -85,7 +99,7 @@ func (c *Client) Call(ctx context.Context, method, path string, in, out any) err
 	pause := c.Pause
 	for try := 1; ; try++ {
 		wait, err := c.once(ctx, method, path, body, out)
-		if err == nil || wait < 0 || try == tries {
+		if err == nil || wait < 0 || wait > patience || try == tries {
 			return err
 		}
 		if wait == 0 {
@@ -126,14 +140,14 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, out
 		says.Error.Message = http.StatusText(resp.StatusCode)
 	}
 	says.Error.Status = resp.StatusCode
-	switch {
-	case resp.StatusCode == http.StatusTooManyRequests:
-		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
-		return time.Duration(max(seconds, 1)) * time.Second, &says.Error
-	case resp.StatusCode >= 500:
-		return 0, &says.Error
+	if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
+		return -1, &says.Error
 	}
-	return -1, &says.Error
+	seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+	if says.Error.After = time.Duration(max(seconds, 0)) * time.Second; says.Error.After == 0 && resp.StatusCode < 500 {
+		says.Error.After = time.Second
+	}
+	return says.Error.After, &says.Error
 }
 
 // Sleep waits, and says false when the program ends meanwhile.
